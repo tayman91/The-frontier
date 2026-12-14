@@ -1,0 +1,801 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+<meta name="apple-mobile-web-app-capable" content="yes">
+
+<title>The Frontier</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{margin:0;background:#142a25;color:white;font:14px system-ui;overflow:hidden}
+
+canvas{width:100%;height:100dvh;display:block;touch-action:none}
+
+button,input,select{font:inherit;padding:10px;background:#253e36;color:white;border:1px solid #bda46a;border-radius:8px}
+
+button:active{background:#94733b}
+
+button:disabled{opacity:.4}
+
+#hud{position:fixed;top:8px;left:8px;background:#14251eee;padding:10px;border-radius:8px;max-width:70%;pointer-events:none}
+
+#bar{position:fixed;bottom:12px;left:8px;right:85px;display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+
+#bar button{padding:8px 2px;font-size:11px;min-height:44px}
+
+#ult{position:fixed;bottom:12px;right:8px;border-radius:50%;width:70px;height:70px;background:#67428e;border:2px solid gold}
+
+#panel,#start{position:fixed;inset:8% 18%;background:#172c26fa;border:2px solid #bda46a;border-radius:14px;padding:18px;overflow:auto}
+
+#panel{display:none}
+
+#side{position:fixed;right:8px;top:8px;display:grid;gap:5px}
+
+h1,h2{color:#e6c47c}
+
+p{line-height:1.5}
+
+#panel button{margin:4px}
+
+@media(max-width:600px){
+
+#panel,#start{inset:5%}
+
+#bar{grid-template-columns:repeat(4,1fr)}
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<canvas id="world"></canvas>
+
+<div id="hud"></div>
+
+<div id="side">
+
+<button onclick="show('Inventory')">Bag</button>
+
+<button onclick="show('Skills')">Skills</button>
+
+<button onclick="show('Equipment')">Gear</button>
+
+<button onclick="show('Journal')">Quests</button>
+
+</div>
+
+<div id="bar"></div>
+
+<button id="ult" onclick="ability(8)">Ultimate</button>
+
+<div id="panel"></div>
+
+<div id="start">
+
+<h1>The Frontier</h1>
+
+<p>Fantasy RPG — Playtest 0.1</p>
+
+<input id="name" placeholder="Character name" maxlength="20">
+
+<select id="gender">
+
+<option>Male</option><option>Female</option>
+
+</select>
+
+<select id="hair">
+
+<option>Short</option><option>Long</option><option>Braided</option>
+
+</select>
+
+<select id="color">
+
+<option>Brown</option><option>Black</option><option>Gold</option><option>Red</option>
+
+</select>
+
+<p>Rotate your phone sideways for the best experience. Tap the ground to move and tap creatures, resources or buildings to interact.</p>
+
+<button onclick="begin()">Enter the Frontier</button>
+
+</div>
+
+<script>
+
+const $=id=>document.getElementById(id);
+
+const c=$('world'),g=c.getContext('2d');
+
+const fresh=()=>({
+
+name:'',x:0,y:0,hp:100,gold:0,
+
+bag:{},bank:{},cls:'None',kills:0,
+
+gear:0,claimed:false,
+
+xp:{Woodcutting:0,Mining:0,Combat:0,Smithing:0,Prayer:0,Class:0}
+
+});
+
+let s;
+
+try{s=JSON.parse(localStorage.frontierRPG)}catch(e){}
+
+if(!s)s=fresh();
+
+let target=null,action=null,last=0;
+
+let msg='Welcome to the Frontier';
+
+let cooldown=Array(9).fill(0);
+
+const classes={
+
+None:['Strike','Heavy','Guard','Locked','Locked','Locked','Locked','Rest'],
+
+Warrior:['Slash','Cleave','Guard','Charge','Rend','Bash','Execute','Rest'],
+
+Ranger:['Shot','Volley','Evade','Pierce','Poison','Rapid','Snipe','Rest'],
+
+Mage:['Bolt','Fireball','Ward','Frost','Arcane','Storm','Meteor','Rest']
+
+};
+
+const gearNames=['Traveler Clothing','Bronze Equipment','Iron Vanguard','Frontier Champion'];
+
+function save(){
+
+try{localStorage.frontierRPG=JSON.stringify(s)}catch(e){}
+
+}
+
+function begin(){
+
+s.name=$('name').value.trim()||'Adventurer';
+
+s.gender=$('gender').value;
+
+s.hair=$('hair').value;
+
+s.color=$('color').value;
+
+$('start').style.display='none';
+
+save();
+
+}
+
+if(s.name)$('start').style.display='none';
+
+function level(k){
+
+return Math.min(99,1+Math.floor((s.xp[k]||0)/50));
+
+}
+
+function xp(k,n){s.xp[k]=(s.xp[k]||0)+n}
+
+function add(k,n){
+
+if(Object.values(s.bag).reduce((a,b)=>a+b,0)+n>28){
+
+msg='Inventory full';return false;
+
+}
+
+s.bag[k]=(s.bag[k]||0)+n;
+
+return true;
+
+}
+
+let objs=[];
+
+function obj(x,y,t,n,hp=30){
+
+objs.push({x,y,t,n,hp,max:hp,respawn:0});
+
+}
+
+for(let i=0;i<12;i++){
+
+obj((i%4-1.5)*1.5,-5-Math.floor(i/4)*1.4,'tree','Oak');
+
+obj(-6-Math.floor(i/4)*1.4,(i%4-1.5)*1.4,'rock','Copper');
+
+}
+
+for(let i=0;i<6;i++){
+
+obj((i%3-1)*2,5+Math.floor(i/3)*2,'gob','Goblin',30);
+
+obj(6+Math.floor(i/3)*2,(i%3-1)*2,'cow','Cow',25);
+
+}
+
+for(let i=0;i<4;i++){
+
+obj(-6-i,6,'skel','Skeleton',70);
+
+}
+
+obj(-2,-2,'house','Bank');
+
+obj(2,-2,'house','Blacksmith');
+
+obj(-2,2,'house','Store');
+
+obj(2,2,'house','Exchange');
+
+obj(0,-3,'npc','Trainer');
+
+obj(0,3,'npc','Quest board');
+
+function enemy(o){
+
+return o&&['gob','cow','skel'].includes(o.t);
+
+}
+
+function attack(o,power){
+
+if(!enemy(o)||o.respawn>Date.now())return;
+
+o.hp-=power+s.gear*6;
+
+s.hp-=o.t==='skel'?10:o.t==='gob'?5:2;
+
+msg=o.n+' HP '+Math.max(0,o.hp);
+
+if(o.hp<=0){
+
+s.kills++;
+
+xp('Combat',o.t==='skel'?50:25);
+
+if(s.cls!=='None')xp('Class',25);
+
+s.gold+=o.t==='skel'?20:o.t==='gob'?8:3;
+
+add(o.t==='cow'?'Cowhide':'Bones',1);
+
+o.respawn=Date.now()+5000;
+
+o.hp=o.max;
+
+msg='Defeated '+o.n;
+
+action=null;
+
+}
+
+if(s.hp<=0){
+
+s.hp=100;s.x=0;s.y=0;
+
+action=target=null;
+
+msg='Defeated — returned to town';
+
+}
+
+save();
+
+}
+
+function interact(o){
+
+if(o.t==='tree'){
+
+if(add('Logs',1)){xp('Woodcutting',10);msg='Oak logs +10 XP'}
+
+}else if(o.t==='rock'){
+
+if(add('Copper',1)){xp('Mining',10);msg='Copper +10 XP'}
+
+}else if(enemy(o)){
+
+attack(o,10);
+
+}else{
+
+action=null;show(o.n);
+
+}
+
+save();
+
+}
+
+function ability(i){
+
+if(Date.now()<cooldown[i]){
+
+msg='Ability cooling down';return;
+
+}
+
+if(i===7){
+
+s.hp=Math.min(100,s.hp+25);
+
+cooldown[i]=Date.now()+5000;
+
+msg='Restored health';save();return;
+
+}
+
+if(i===8){
+
+if(level('Class')<50||level('Prayer')<50){
+
+msg='Requires Class and Prayer level 50';return;
+
+}
+
+}else if(i>2&&(s.cls==='None'||level('Class')<(i-2)*3)){
+
+msg='Ability not unlocked';return;
+
+}
+
+if(i===2){
+
+s.hp=Math.min(100,s.hp+15);
+
+cooldown[i]=Date.now()+7000;
+
+msg='Defensive ability';save();return;
+
+}
+
+if(!enemy(action)||Math.hypot(s.x-action.x,s.y-action.y)>1.8){
+
+msg='Select a nearby enemy';return;
+
+}
+
+let damage=i===8?150:10+i*4;
+
+if(s.cls==='Warrior')damage+=5;
+
+if(s.cls==='Mage')damage+=8;
+
+cooldown[i]=Date.now()+(i===8?60000:1500+i*500);
+
+attack(action,damage);
+
+}
+
+function refreshBar(){
+
+$('bar').innerHTML='';
+
+classes[s.cls].forEach((n,i)=>{
+
+let b=document.createElement('button');
+
+b.textContent=n;
+
+b.onclick=()=>ability(i);
+
+$('bar').append(b);
+
+});
+
+}
+
+refreshBar();
+
+function show(n){
+
+target=action=null;
+
+let p=$('panel');
+
+p.style.display='block';
+
+p.innerHTML='<button style="float:right" onclick="document.getElementById(\'panel\').style.display=\'none\'">Close</button><h2>'+n+'</h2>';
+
+function line(t){
+
+let e=document.createElement('p');
+
+e.textContent=t;p.append(e);
+
+}
+
+function b(t,f){
+
+let e=document.createElement('button');
+
+e.textContent=t;
+
+e.onclick=()=>{f();save();show(n)};
+
+p.append(e);
+
+}
+
+if(n==='Inventory'){
+
+line('Capacity: '+Object.values(s.bag).reduce((a,b)=>a+b,0)+'/28');
+
+for(let k in s.bag)if(s.bag[k]){
+
+line(k+' × '+s.bag[k]);
+
+if(k==='Bones')b('Bury bone',()=>{
+
+if(s.bag.Bones>0){s.bag.Bones--;xp('Prayer',15)}
+
+});
+
+}
+
+}else if(n==='Skills'){
+
+for(let k in s.xp)line(k+' — Level '+level(k)+' / 99 • '+s.xp[k]+' XP');
+
+}else if(n==='Equipment'){
+
+line('Equipped: '+gearNames[s.gear]);
+
+line('Class: '+s.cls);
+
+line('Damage bonus: +'+s.gear*6);
+
+line('Earn higher equipment tiers through crafting and combat.');
+
+}else if(n==='Bank'){
+
+for(let k of new Set([...Object.keys(s.bag),...Object.keys(s.bank)])){
+
+line(k+' — Bag '+(s.bag[k]||0)+' / Bank '+(s.bank[k]||0));
+
+b('Deposit '+k,()=>{
+
+s.bank[k]=(s.bank[k]||0)+(s.bag[k]||0);
+
+s.bag[k]=0;
+
+});
+
+b('Withdraw '+k,()=>{
+
+if(s.bank[k]>0&&add(k,1))s.bank[k]--;
+
+});
+
+}
+
+}else if(n==='Store'||n==='Exchange'){
+
+line('Gold: '+s.gold);
+
+for(let [k,v] of Object.entries({Logs:3,Copper:5,Cowhide:8})){
+
+b('Sell '+k+' — '+v+' gold',()=>{
+
+if(s.bag[k]>0){s.bag[k]--;s.gold+=v}
+
+});
+
+}
+
+b('Buy healing — 10 gold',()=>{
+
+if(s.gold>=10){s.gold-=10;s.hp=100}
+
+});
+
+}else if(n==='Blacksmith'){
+
+line('Bronze equipment: 150 gold or 5 copper');
+
+b('Forge Bronze',()=>{
+
+if(s.gear>=1)return;
+
+if(s.bag.Copper>=5){
+
+s.bag.Copper-=5;s.gear=1;xp('Smithing',30);
+
+}else if(s.gold>=150){
+
+s.gold-=150;s.gear=1;xp('Smithing',30);
+
+}
+
+});
+
+line('Iron Vanguard: Combat 10, Smithing 5, 500 gold');
+
+b('Forge Iron',()=>{
+
+if(s.gear===1&&level('Combat')>=10&&level('Smithing')>=5&&s.gold>=500){
+
+s.gold-=500;s.gear=2;
+
+}
+
+});
+
+b('Practice smithing — 2 copper',()=>{
+
+if(s.bag.Copper>=2){s.bag.Copper-=2;xp('Smithing',25)}
+
+});
+
+line('Frontier Champion: Combat 30, 100 kills, 2000 gold');
+
+b('Forge Champion',()=>{
+
+if(s.gear===2&&level('Combat')>=30&&s.kills>=100&&s.gold>=2000){
+
+s.gold-=2000;s.gear=3;
+
+}
+
+});
+
+}else if(n==='Trainer'){
+
+line('Defeat 3 creatures to unlock your first class.');
+
+line('Progress: '+Math.min(3,s.kills)+'/3');
+
+for(let k of ['Warrior','Ranger','Mage']){
+
+b('Become '+k,()=>{
+
+if(s.kills>=3&&s.cls==='None'){
+
+s.cls=k;refreshBar();
+
+}
+
+});
+
+}
+
+line('Current class: '+s.cls);
+
+}else{
+
+line('Starter Trial — Defeat 3 creatures');
+
+line(Math.min(s.kills,3)+'/3 completed');
+
+b('Claim 50 gold',()=>{
+
+if(s.kills>=3&&!s.claimed){
+
+s.gold+=50;s.claimed=true;
+
+}
+
+});
+
+line(s.claimed?'Reward claimed':'Reward unclaimed');
+
+line('Next: visit the Trainer and choose your class.');
+
+line('Lifetime creatures defeated: '+s.kills);
+
+}
+
+}
+
+let W,H,z=30;
+
+function project(x,y){
+
+return [W/2+(x-s.x-y+s.y)*z,H/2+(x-s.x+y-s.y)*z*.52];
+
+}
+
+function poly(points,color){
+
+g.fillStyle=color;g.beginPath();
+
+points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));
+
+g.closePath();g.fill();
+
+}
+
+function draw(){
+
+W=c.clientWidth;H=c.clientHeight;
+
+let d=Math.min(devicePixelRatio,2);
+
+if(c.width!==Math.round(W*d)||c.height!==Math.round(H*d)){
+
+c.width=Math.round(W*d);c.height=Math.round(H*d);
+
+}
+
+g.setTransform(d,0,0,d,0,0);
+
+z=Math.min(W/16,H/9);
+
+g.fillStyle='#315d3b';g.fillRect(0,0,W,H);
+
+for(let x=-12;x<=12;x++)for(let y=-12;y<=12;y++){
+
+poly([project(x,y),project(x+1,y),project(x+1,y+1),project(x,y+1)],
+
+Math.abs(x)<1||Math.abs(y)<1||Math.abs(x)<3&&Math.abs(y)<3?'#a89972':(x+y)%2?'#507d43':'#48743e');
+
+}
+
+let all=[...objs.filter(o=>o.respawn<=Date.now()),{x:s.x,y:s.y,t:'player',n:s.name}].sort((a,b)=>a.x+a.y-b.x-b.y);
+
+for(let o of all){
+
+let [x,y]=project(o.x,o.y);
+
+g.fillStyle='#0004';g.beginPath();
+
+g.ellipse(x,y,15,6,0,0,Math.PI*2);g.fill();
+
+if(o===action){
+
+g.strokeStyle='#ffe27a';g.beginPath();
+
+g.ellipse(x,y,19,9,0,0,Math.PI*2);g.stroke();
+
+}
+
+if(o.t==='tree'){
+
+g.fillStyle='#775238';g.fillRect(x-4,y-28,8,28);
+
+poly([[x,y-65],[x-22,y-18],[x+22,y-18]],'#204f31');
+
+poly([[x,y-55],[x-18,y-9],[x+18,y-9]],'#367c42');
+
+}else if(o.t==='rock'){
+
+poly([[x-18,y],[x-13,y-17],[x+6,y-23],[x+19,y-7],[x+10,y+5]],'#8c9995');
+
+g.fillStyle='#c78a50';g.fillRect(x-5,y-12,8,5);
+
+}else if(o.t==='house'){
+
+g.fillStyle='#d0b88a';g.fillRect(x-26,y-38,52,38);
+
+poly([[x-34,y-38],[x,y-64],[x+34,y-38]],'#874d3c');
+
+g.fillStyle='#563b29';g.fillRect(x-6,y-20,12,20);
+
+}else{
+
+g.fillStyle=o.t==='player'?['#426aa3','#b87d43','#b5c7d1','#e6c34e'][s.gear]:o.t==='gob'?'#73993b':o.t==='cow'?'#e2d7bb':o.t==='skel'?'#dedede':'#ae8548';
+
+g.fillRect(x-9,y-23,18,20);
+
+g.fillStyle=o.t==='player'?({Brown:'#70472d',Black:'#222',Gold:'#d9b650',Red:'#a44429'}[s.color]||'#70472d'):'#c7a77a';
+
+g.beginPath();g.arc(x,y-28,7,0,Math.PI*2);g.fill();
+
+if(o.t==='player'&&s.gear>0){
+
+g.fillStyle=s.gear===3?'gold':'#d9dedf';
+
+g.fillRect(x+10,y-30,4,24);
+
+}
+
+if(enemy(o)){
+
+g.fillStyle='#481b1b';g.fillRect(x-15,y-42,30,4);
+
+g.fillStyle='#77d05b';g.fillRect(x-15,y-42,30*o.hp/o.max,4);
+
+}
+
+}
+
+if(!['tree','rock'].includes(o.t)){
+
+g.font='11px system-ui';g.textAlign='center';g.fillStyle='white';
+
+g.fillText(o.n,x,y-(o.t==='house'?69:48));
+
+}
+
+}
+
+$('hud').textContent=s.name+' | '+s.cls+' | HP '+s.hp+' | '+s.gold+'g • '+msg;
+
+$('ult').style.opacity=level('Class')>=50&&level('Prayer')>=50?'1':'.5';
+
+}
+
+c.onpointerdown=e=>{
+
+if(!s.name)return;
+
+let x=e.clientX,y=e.clientY;
+
+let near=objs.filter(o=>o.respawn<=Date.now()).map(o=>{
+
+let [a,b]=project(o.x,o.y);
+
+return [o,Math.hypot(x-a,y-b+18)];
+
+}).sort((a,b)=>a[1]-b[1])[0];
+
+if(near&&near[1]<30){
+
+action=near[0];target={x:action.x,y:action.y};
+
+}else{
+
+action=null;
+
+let a=(x-W/2)/z,b=(y-H/2)/(z*.52);
+
+target={x:Math.max(-11,Math.min(11,s.x+(a+b)/2)),y:Math.max(-11,Math.min(11,s.y+(b-a)/2))};
+
+}
+
+};
+
+let prev=performance.now();
+
+function tick(t){
+
+let dt=Math.min(.05,(t-prev)/1000);prev=t;
+
+if(target){
+
+let dx=target.x-s.x,dy=target.y-s.y,r=Math.hypot(dx,dy);
+
+if(r>(action?.t?.length?0.7:0.05)){
+
+let step=Math.min(r,dt*4);
+
+s.x+=dx/r*step;s.y+=dy/r*step;
+
+}else{target=null;save()}
+
+}
+
+if(action&&!target&&t-last>1300){
+
+last=t;interact(action);
+
+}
+
+draw();requestAnimationFrame(tick);
+
+}
+
+requestAnimationFrame(tick);
+
+</script>
+
+</body>
+
+</html>
